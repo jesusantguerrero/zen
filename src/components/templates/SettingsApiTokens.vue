@@ -9,6 +9,7 @@ interface TokenMeta {
   service: string
   created_at: number | null
   last_used_at: number | null
+  expires_at: number | null
 }
 
 const state = reactive({
@@ -171,6 +172,10 @@ onMounted(() => {
             Created {{ formatDate(token.created_at) }}
             <span class="mx-1">·</span>
             Last used {{ formatDate(token.last_used_at) }}
+            <template v-if="token.expires_at">
+              <span class="mx-1">·</span>
+              Expires {{ new Date(token.expires_at).toLocaleDateString() }}
+            </template>
           </div>
         </div>
         <button

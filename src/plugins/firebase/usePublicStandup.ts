@@ -35,7 +35,7 @@ export function usePublicStandup() {
       published_at: firebase.firestore.FieldValue
     } = {
       user_uid: user.uid,
-      display_name: args.displayName || (user as any).displayName || (user as any).email || "Developer",
+      display_name: args.displayName || (user as any).displayName || "Developer",
       date: args.date,
       tasks: args.tasks.map((t) => ({
         title: t.title,

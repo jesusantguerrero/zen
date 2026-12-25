@@ -76,14 +76,13 @@ curl https://us-central1-appzen-367e1.cloudfunctions.net/api/health
 
 ## Security notes
 
-- Your API token is equivalent to your user account. Don't share it. If compromised, delete the corresponding `connections` document in Firestore to revoke.
+- Your API token is equivalent to your user account. Don't share it. If compromised, revoke it in **Settings → API Tokens**. Tokens expire one year after they are created.
 - The MCP stdio transport has no auth layer of its own — **don't expose this server over a network**. Run it as a local child process of your MCP client.
 
 ## Known limitations
 
 - **Tags use UIDs, not names.** Tools accept arrays of tag UIDs. A `list_tags` tool is on the roadmap.
 - **No real-time sync with the web app's timer UI.** If the MCP starts a pomodoro, the web app may need a page reload to reflect it.
-- **OAuth UI for generating API tokens is not yet built.** See bootstrap note in setup. Proper OAuth flow is the next cycle item.
 
 ## Migration notes
 

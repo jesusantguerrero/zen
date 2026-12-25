@@ -5,7 +5,6 @@ import Terms from "./views/Terms.vue"
 
 // auth
 import Login from "./views/auth/Login.vue";
-import OauthAccept from "./views/auth/OauthAccept.vue";
 import OauthConnect from "./views/auth/OauthConnect.vue";
 
 // Zen
@@ -169,25 +168,6 @@ export const routes = [
     },
   },
   {
-    path: "/oauth2/authorize",
-    component: Login,
-    name: "oauthLogin",
-    props: {
-      mode: 'oauth'
-    },
-    meta: {
-      requiresAuth: false,
-    },
-  },
-  {
-    path: "/oauth2/accept",
-    component: OauthAccept,
-    name: "oauthAccept",
-    props: {
-      mode: 'oauth'
-    }
-  },
-  {
     path: "/oauth2/connect/:service",
     component: OauthConnect,
     name: "oauthConnect",
@@ -217,9 +197,6 @@ myRouter.beforeEach(async (to, from, next) => {
   } else if (to.meta.requiresAuth === false && !to.meta.public && user) {
     // Marketing-only pages (landing, login, register) bounce authed users to the app.
     // Routes flagged `meta.public: true` (blog, public standup, etc.) are viewable by anyone.
-    if (['oauthLogin'].includes(to.name, from.name)) {
-      return next({ name: "oauthAccept", query: to.query })
-    }
     next({name: "zenboard"})
   } else {
     next();

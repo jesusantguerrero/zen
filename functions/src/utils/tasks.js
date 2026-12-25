@@ -1,104 +1,93 @@
 const admin = require('firebase-admin');
-const { RRule, rrulestr } = require("rrule");
+const { RRule } = require("rrule");
 const { differenceInCalendarDays } = require("date-fns");
 
+const toMillis = (date) => (date && date.toMillis ? date.toMillis() : null);
+
+// beforeData is undefined when the task is new, afterData when it was deleted.
 exports.createRemindersForTask = async (beforeData, afterData, taskUid) => {
     try {
-        if (beforeData.due_date != afterData.due_date) {
-            // if have a due date
-            const taskReminder = await admin.firestore()
-            .collection('reminders')
+        const before = beforeData || {};
+        const after = afterData || {};
+        const dueTime = toMillis(after.due_date);
+        // Timestamps are objects: comparing them with != is always true.
+        if (toMillis(before.due_date) === dueTime
+            && Boolean(before.done) === Boolean(after.done)
+            && before.title === after.title) return;
+
+        const reminders = admin.firestore().collection('reminders');
+        const { docs } = await reminders
             .where("status", "==", "scheduled")
             .where('task_uid', '==', taskUid)
-            .limit(1)
             .get()
 
-            if (afterData.due_date) {
-                if (!taskReminder.empty) {
-                    taskReminder.forEach(async snap => {
-                        if (afterData.done) {
-                            await snap.ref.delete();
-                        } else {
-                            await snap.ref.update({
-                                due_time: afterData.due_date,
-                                options: {
-                                    message: afterData.title,
-                                    user_uid: afterData.user_uid,
-                                    task_uid: taskUid
-                                }
-                            })
-                        }
-                    }); 
-                } else if (!afterData.done ){
-                    await admin.firestore().collection('reminders').add({
-                        status: 'scheduled',
-                        due_time: afterData.due_date,
-                        user_uid: afterData.user_uid,
-                        task_uid: taskUid,
-                        worker: 'notify',
-                        options: {
-                            message: afterData.title,
-                            user_uid: afterData.user_uid
-                        }
-                    })
-                }
-            } else if (!taskReminder.empty) {
-                taskReminder.forEach(async snap => {
-                    await snap.ref.delete()
-                })
+        // A date already in the past would notify right away on every edit.
+        const isPending = !after.done && dueTime !== null && dueTime > Date.now();
+        const [current, ...extra] = docs;
+        const stale = isPending ? extra : docs;
+        await Promise.all(stale.map((snap) => snap.ref.delete()));
+        if (!isPending) return;
+
+        const reminder = {
+            status: 'scheduled',
+            due_time: after.due_date,
+            user_uid: after.user_uid,
+            task_uid: taskUid,
+            worker: 'notify',
+            options: {
+                message: after.title || 'Task',
+                user_uid: after.user_uid,
+                task_uid: taskUid
             }
-        }
+        };
+        await (current ? current.ref.set(reminder) : reminders.add(reminder));
     } catch (e) {
-        console.log(e)
+        console.error(e)
     }
 }
 
+const buildRule = ({ frequency, interval, weekDays }, startDate) => new RRule({
+    freq: RRule[frequency],
+    dtstart: startDate,
+    interval: Number(interval) || 1,
+    byweekday: (weekDays || []).map((day) => RRule[day])
+});
+
 exports.createRecurrenceForTask = async(documentRef) => {
-    const afterData = await documentRef.get().then(snap => snap.data())
-    if (!afterData.done && afterData.schedule && afterData.schedule.frequency) {
-        const rrule = new RRule({
-            freq: RRule[afterData.schedule.frequency],
-            dtstart: afterData.due_date.toDate(),
-            interval: afterData.schedule.interval,
-            byweekday: afterData.schedule.weekDays.map( day => RRule[day])
-        });
-    
-        return await documentRef.update({
-            string: rrule.toString(),
-            text: rrule.toText()
-        });
-    } else if (afterData.done && afterData.schedule) {
-        const rruleSet = rrulestr(afterData.string, { forceset: true });
-        rruleSet.exdate(afterData.due_date.toDate());
-        const nextDueDate = rruleSet.after(afterData.due_date.toDate());
-        console.log(nextDueDate);
-        const nextScheduledTask = { ...afterData }
-        delete nextScheduledTask.uid;
+    const tasks = admin.firestore().collection('tasks');
+    // In a transaction so two calls for the same task create one occurrence.
+    await admin.firestore().runTransaction(async (transaction) => {
+        const task = (await transaction.get(documentRef)).data();
+        if (!task || !task.schedule || !task.schedule.frequency || !task.due_date) return;
 
-        const batch = firestore().batch();
-
-        await documentRef.update({
-            done: true,
-            schedule: null 
-        });
-    
-        if (await (await firestore().collection('tasks').where('parent', '==', afterData.uid).get()).empty) {
-            await firestore().collection('tasks').add({
-                ...nextScheduledTask,
-                parent: afterData.uid,
-                tracks: [],
-                done: false,
-                commit_date: null,
-                due_date: nextDueDate,
-                last_commit: afterData.due_date,
-                string: rruleSet.toString(),
-                text: rruleSet.toText()
-            });  
+        const rule = buildRule(task.schedule, task.due_date.toDate());
+        if (!task.done) {
+            transaction.update(documentRef, { string: rule.toString(), text: rule.toText() });
+            return;
         }
-        const result = await batch.commit()
-        console.log("New Date generated", result);
-    }
-    return
+
+        const existing = await transaction.get(tasks.where('parent', '==', documentRef.id).limit(1));
+        const nextDueDate = rule.after(task.due_date.toDate());
+        transaction.update(documentRef, { done: true, schedule: null });
+        if (!existing.empty || !nextDueDate) return;
+
+        const nextTask = { ...task };
+        delete nextTask.uid;
+        const nextRule = buildRule(task.schedule, nextDueDate);
+        transaction.set(tasks.doc(), {
+            ...nextTask,
+            parent: documentRef.id,
+            tracks: [],
+            duration: 0,
+            duration_ms: 0,
+            done: false,
+            commit_date: null,
+            due_date: nextDueDate,
+            last_commit: task.due_date,
+            string: nextRule.toString(),
+            text: nextRule.toText()
+        });
+    });
 }
 
 exports.filterOverdueTasks = (tasks, date) => {

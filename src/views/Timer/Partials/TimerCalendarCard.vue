@@ -42,7 +42,7 @@ const syncButtonTheme = computed(() => {
         :width="310"
       >
         <template #reference>
-          <div class="vuecal__event-title text-xs" v-html="event.title" />
+          <div class="vuecal__event-title text-xs" v-text="event.title" />
         </template>
 
         <!-- Body -->
@@ -50,8 +50,8 @@ const syncButtonTheme = computed(() => {
           <div
             class="vuecal__event-title vuecal__event-title--edit"
             contenteditable
-            @blur="event.title = $event?.target?.innerHTML"
-            v-html="event.title"
+            @blur="event.title = $event?.target?.textContent"
+            v-text="event.title"
           />
 
           <small class="vuecal__event-time">

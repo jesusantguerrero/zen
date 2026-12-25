@@ -1,5 +1,5 @@
 const admin = require('firebase-admin');
-const { execReminders } = require('../../utils/notifications');
+const { runReminders } = require('../../utils/notifications');
 class Notification {
     constructor(data) {
         this.data = data;
@@ -27,8 +27,9 @@ class Notification {
 
     static async send(user, notificationInstance) {
         const now = admin.firestore.Timestamp.now();
+        const refs = [];
         for (const via of notificationInstance.getVia()) {
-            await admin.firestore().collection('reminders').add({
+            refs.push(await admin.firestore().collection('reminders').add({
                 due_time: now,
                 worker: via,
                 user_uid: user.uid,
@@ -40,9 +41,9 @@ class Notification {
                     link: notificationInstance.getLink(),
                 },
                 status: 'scheduled'
-            })
+            }))
         }
-        await execReminders();
+        await runReminders(refs);
         console.log('Notification sent');
         return "done";
     }

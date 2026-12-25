@@ -1,25 +1,50 @@
 const admin = require('firebase-admin');
-const { workers } = require('./index');
+const { notificationWorkers: workers } = require('./notificationWorkers');
 const { getUncommittedTasks, filterOverdueTasks, filterStaleTasks } = require('./tasks');
 
-exports.execReminders = async() => {
-    const now = admin.firestore.Timestamp.now();
-    const result = await admin.firestore().collection('reminders')
-    .where("due_time", '<=', now).where("status", "==", "scheduled").get()
-    
-    const jobs = [];
-    result.forEach((snap) => {
-        const { worker, options, user_uid } = snap.data()
-        options.user_uid = user_uid;
-        const job = workers[worker](options)
-            .then(() => snap.ref && snap.ref.update({ status: 'complete' }))
-            .catch((err) => {
-                snap.ref.update({ status: 'error', errorMessage: err.toString()});
-            })
-        jobs.push(job)
-    })
+// Reminders found later than this are closed without sending: nobody wants a
+// burst of old notifications after an outage.
+const MAX_DELAY_MS = 24 * 60 * 60 * 1000;
+const BATCH_SIZE = 300;
 
-    return await Promise.all(jobs)
+// Claims the reminder first, so overlapping runs never send it twice.
+const runReminder = async (ref) => {
+    const reminder = await admin.firestore().runTransaction(async (transaction) => {
+        const snap = await transaction.get(ref);
+        if (!snap.exists || snap.data().status !== 'scheduled') return null;
+        const isExpired = Date.now() - snap.data().due_time.toMillis() > MAX_DELAY_MS;
+        transaction.update(ref, { status: isExpired ? 'expired' : 'processing' });
+        return isExpired ? null : snap.data();
+    });
+    if (!reminder) return;
+
+    try {
+        const { worker, options, user_uid } = reminder;
+        if (!Object.prototype.hasOwnProperty.call(workers, worker)) throw new Error(`Unknown worker: ${worker}`);
+        await workers[worker]({ ...options, user_uid });
+        await ref.update({ status: 'complete' });
+    } catch (err) {
+        await ref.update({ status: 'error', errorMessage: String(err) });
+    }
+}
+
+exports.runReminders = async (refs) => {
+    const results = await Promise.allSettled(refs.map(runReminder));
+    results.filter(({ status }) => status === 'rejected')
+        .forEach(({ reason }) => console.error('Reminder failed', reason));
+}
+
+exports.execReminders = async() => {
+    const now = Date.now();
+    const cutoff = admin.firestore.Timestamp.fromMillis(now - MAX_DELAY_MS);
+    const scheduled = admin.firestore().collection('reminders').where("status", "==", "scheduled");
+    // Separate queries so a backlog of old reminders never delays the current ones.
+    const results = await Promise.all([
+        scheduled.where("due_time", ">", cutoff).where("due_time", "<=", admin.firestore.Timestamp.fromMillis(now)).limit(BATCH_SIZE).get(),
+        scheduled.where("due_time", "<=", cutoff).limit(BATCH_SIZE).get(),
+    ]);
+
+    await exports.runReminders(results.flatMap(({ docs }) => docs.map((snap) => snap.ref)));
 }
 
 exports.runDailyNotifications = async(authId) => {

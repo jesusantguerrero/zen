@@ -150,7 +150,7 @@
             class="pt-2 text-left whitespace-pre-line task-item__description" 
             placeholder="Add a short description"
             :class="{'text-gray-400 text-sm': !task.description }"
-            v-html="task.description"
+            v-html="safeDescription"
           />
           <div class="mt-5 task-item__checklist">
             <ChecklistContainer :items="task.checklist" :task="task"  @updated="updateItems"></ChecklistContainer>
@@ -186,6 +186,7 @@ import TimeTrackerButton from "@components/atoms/tracker/TimeTrackerButton.vue";
 import { useDateTime } from "@/composables/useDateTime";
 import { useCustomSelect } from "@/plugins/firebase/useCustomSelect";
 import { durationFromMs } from "@/composables/useTracker";
+import { sanitizeHtml } from "@/utils/sanitizeHtml";
 import { STAGE_META } from "@/domain/matrix/types/enum/taskTypes";
 
 export default {
@@ -230,6 +231,7 @@ export default {
   },
   setup(props, { emit }) {
     const { task, currentTask, currentTimer } = toRefs(props)
+    const safeDescription = computed(() => sanitizeHtml(task.value.description));
     const state = reactive({
       timeTrackedLabel: computed(() => {
         const durationMs = task.value.duration_ms;
@@ -354,6 +356,7 @@ export default {
     }
 
     return {
+      safeDescription,
       ...toRefs(state),
       handleCommand,
       toggleTimer,

@@ -1,0 +1,7 @@
+{
+  "name": "zen-functions-tests",
+  "private": true,
+  "scripts": {
+    "test": "firebase emulators:exec --config ../../firebase.json --only firestore,auth --project zen-rules-test \"node check-functions.cjs\""
+  }
+}
