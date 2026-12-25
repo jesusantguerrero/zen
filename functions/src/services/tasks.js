@@ -1,13 +1,12 @@
 const admin = require('firebase-admin');
 const functions = require('firebase-functions');
-const firestore = require('firebase-admin/firestore');
 
-const { getTaskDuration } = require("../utils");
+const { timeReducer, formatMillisToDuration } = require("../utils");
 const { createRecurrenceForTask, createRemindersForTask } = require('../utils/tasks');
 
 exports.setTaskReminder = async (change) => {
     if (change.after.isEqual(change.before)) return;
-    await createRemindersForTask(change.before.data(), change.after.data(), change.after.id);
+    await createRemindersForTask(change.before.data(), change.after.data(), change.after.id || change.before.id);
 };
 
 exports.setTaskRecurrence = async (data, context) => {
@@ -26,27 +25,33 @@ exports.setTaskRecurrence = async (data, context) => {
     return await createRecurrenceForTask(taskRef)
 }
 
+// Same fields the client writes: `duration_ms` is the label, `duration` the milliseconds.
+const updateTaskTime = async (taskUid, userUid) => {
+    const taskRef = admin.firestore().collection('tasks').doc(taskUid);
+    const task = await taskRef.get();
+    // task_uid is client data: it may point to a missing or foreign task.
+    if (!task.exists || task.data().user_uid !== userUid) return;
+
+    const tracks = await admin.firestore().collection('tracks')
+        .where('task_uid', '==', taskUid)
+        .where('user_uid', '==', userUid)
+        .get();
+    const duration = timeReducer(tracks.docs.map((doc) => doc.data()));
+    await taskRef.update({ duration, duration_ms: formatMillisToDuration(duration) });
+}
+
 exports.calcTaskTime = async (change) => {
     try {
-        const taskUid = change.after.data().task_uid;
-        const tracksData = await firestore().collection('tracks')
-        .where('task_uid', '==', taskUid)
-        .where('uid', '!=', change.after.data().uid)
-        .get()
-        const tracks = [];
+        const before = change.before.data();
+        const after = change.after.data();
+        if (before.task_uid === after.task_uid && before.duration_ms === after.duration_ms) return;
 
-        tracksData.forEach(doc => {
-            tracks.push({...doc.data(), uid: doc.id})
-        })
-
-        if (tracks.length) {
-            const timeTracked = getTaskDuration(tracks, change.after.data().duration_ms || 0);
-
-            firestore().collection('tasks').doc(taskUid).set({
-                duration_ms: timeTracked
-            }, { merge: true })
+        const taskUids = new Set([before.task_uid, after.task_uid]
+            .filter((uid) => typeof uid === 'string' && uid && !uid.includes('/')));
+        for (const taskUid of taskUids) {
+            await updateTaskTime(taskUid, after.user_uid);
         }
     } catch (e) {
-        console.log(e)
+        console.error(e)
     }
 }

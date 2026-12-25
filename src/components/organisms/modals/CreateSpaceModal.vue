@@ -122,7 +122,7 @@ const onSubmit = async () => {
 const save = () => {
   const formData =  {...sharingData}
   const shareMatrix = functions.httpsCallable('shareMatrix');
-  shareMatrix(formData).then((done) => {
+  shareMatrix({ ...formData, method: 'post' }).then((done) => {
     emit('saved', sharingData)
     clearForm()
     isOpenLocal.value = false

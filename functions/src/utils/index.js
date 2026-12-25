@@ -25,8 +25,3 @@ exports.timeReducer = timeReducer
 exports.formatMillisToDuration = (milliseconds) => {
     return Duration.fromMillis(milliseconds).toFormat("hh:mm:ss");
 }
-
-exports.getTaskDuration = (tracks, milliseconds) => {
-    const savedTime = timeReducer(tracks) + milliseconds;
-    return exports.formatMillisToDuration(savedTime);
-}

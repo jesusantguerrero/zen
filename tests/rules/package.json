@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project zen-rules-test \"node check-firestore-rules.mjs\""
+    "test": "firebase emulators:exec --config ../../firebase.json --only firestore --project zen-rules-test \"node check-firestore-rules.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",

@@ -45,10 +45,16 @@ async function createShare (data, user) {
     let responseData = ""
     let error = null;
     if (shareReceiver) {
+        // Email/password accounts have no name or photo, and Firestore rejects undefined.
+        const ownerName = userData.displayName || userData.email;
+        const ownerPhoto = userData.photoURL || null;
+        const receiverName = shareReceiver.displayName || shareReceiver.email;
+        const receiverPhoto = shareReceiver.photoURL || null;
+
         await admin.firestore().collection('shared').doc(shareReceiver.uid).collection('accounts').doc(user.uid).set({
             matrix: matrixes,
-            name: userData.displayName,
-            photoUrl: userData.photoURL,
+            name: ownerName,
+            photoUrl: ownerPhoto,
             email: userData.email
         }, { merge: true})
         .catch((error) => {
@@ -57,8 +63,8 @@ async function createShare (data, user) {
 
         await admin.firestore().collection('sharing').doc(user.uid).collection('accounts').doc(shareReceiver.uid).set({
             matrix: matrixes,
-            photoUrl: shareReceiver.photoURL,
-            receiver_name: shareReceiver.displayName,
+            photoUrl: receiverPhoto,
+            receiver_name: receiverName,
             receiver_email: data.email
         }, { merge: true})
         .catch((error) => {
@@ -66,8 +72,8 @@ async function createShare (data, user) {
         });
         
         await admin.firestore().collection('contacts').doc(`${userData.email}${shareReceiver.email}`).set({
-            photoUrl: shareReceiver.photoURL,
-            name: shareReceiver.displayName,
+            photoUrl: receiverPhoto,
+            name: receiverName,
             email: data.email,
             receiver_uid: shareReceiver.uid,
             user_uid: userData.uid
@@ -77,12 +83,15 @@ async function createShare (data, user) {
         });
 
         await Notification.send(shareReceiver, new SharedNotification({
-            receiver: shareReceiver.displayName,
-            owner: userData.displayName,
-            photoURL: userData.photoURL,
+            receiver: receiverName,
+            owner: ownerName,
+            photoURL: ownerPhoto,
             ownerEmail: userData.email,
             boardLink: userData.uid,
-        }));
+        })).catch((error) => {
+            // The share is already saved: a failed notice must not report it as failed.
+            functions.logger.error(error)
+        });
 
         responseData = "completed";
     } else {
