@@ -15,6 +15,7 @@
       // connections stored Firebase custom tokens in the same field.
       if (!['mcp', 'api'].includes(connection.service)) return null;
       const user = await admin.auth().getUser(connection.user_uid).catch(() => null)
+      if (user && user.disabled) return null;
       if (user && connectionDocId) {
           // Fire-and-forget: bump last_used_at for token telemetry.
           admin.firestore().collection('connections').doc(connectionDocId).update({

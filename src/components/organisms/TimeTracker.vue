@@ -37,7 +37,6 @@ import { Duration, Interval, DateTime } from "luxon";
 import { ITrack, useTrackFirestore } from "@/plugins/firebase/useTrackFirestore";
 import { SESSION_MODES } from "@/utils";
 import { usePromodoro } from "@/composables/usePromodoro";
-import { useSlack } from "@/plugins/useSlack";
 import { firebaseState } from "@/plugins/useFirebase";
 import { ElMessageBox, ElNotification } from "element-plus";
 import { useTitle } from "@vueuse/core";
@@ -278,8 +277,6 @@ const validatePlay = () => {
   return isTrackableMode() && (props.task.title || track.description);
 };
 
-const { setStatus } = useSlack();
-
 // Controls
 const toggleTracker = () => {
   track.started_at ? stop(false, true) : play();
@@ -324,7 +321,6 @@ const play = () => {
   clock.now = track.started_at;
 
   if (validatePlay()) {
-    setStatus("Zen mode.", ":slack:");
     createTrack(track);
   }
 

@@ -1,3 +1,5 @@
+const admin = require('firebase-admin');
+const functions = require('firebase-functions');
 const firestore = require('firebase-admin/firestore');
 
 const { getTaskDuration } = require("../utils");
@@ -8,8 +10,19 @@ exports.setTaskReminder = async (change) => {
     await createRemindersForTask(change.before.data(), change.after.data(), change.after.id);
 };
 
-exports.setTaskRecurrence = async (data) => {
-    const taskRef = firestore().collection('tasks').doc(data.uid)
+exports.setTaskRecurrence = async (data, context) => {
+    if (!context.auth) {
+        throw new functions.https.HttpsError('unauthenticated', 'Sign in required.');
+    }
+    if (!data || typeof data.uid !== 'string' || !data.uid || data.uid.includes('/')) {
+        throw new functions.https.HttpsError('invalid-argument', 'uid is required.');
+    }
+    const taskRef = admin.firestore().collection('tasks').doc(data.uid)
+    const snap = await taskRef.get();
+    // Same error for missing and foreign tasks so ids can't be probed.
+    if (!snap.exists || snap.data().user_uid !== context.auth.uid) {
+        throw new functions.https.HttpsError('not-found', 'Task not found.');
+    }
     return await createRecurrenceForTask(taskRef)
 }
 

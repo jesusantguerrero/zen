@@ -91,10 +91,11 @@ exports.userApplication = functions.runWith({
         }
         return res.data;
     } catch(err)  {
-        console.log(err)
+        // Axios errors carry the Authorization header: never log or return them whole.
+        functions.logger.error('userApplication failed', { status: err.response && err.response.status, message: err.message })
         return {
             status: 404,
-            error: err,
+            error: err.message,
         }
     }
 })

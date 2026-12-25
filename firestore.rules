@@ -1,35 +1,101 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-  		match /users/{userId} {
-    		allow read, write, update: if request.auth != null && resource.data.user_uid == request.auth.uid; 
-    	}
-      match /settings/{id} {
-        allow create: if request.auth != null && request.resource.data.user_uid == request.auth.uid;
-        allow delete, update: if request.auth != null && resource.data.user_uid == request.auth.uid;
-    		allow read: if request.auth != null && resource.data.user_uid == request.auth.uid; 
-    	}
-      match /standups/{standupId} {
-    		allow create: if request.auth != null && request.resource.data.user_uid == request.auth.uid;
-        allow delete, update: if request.auth != null && resource.data.user_uid == request.auth.uid;
-    		allow read: if request.auth != null && resource.data.user_uid == request.auth.uid;  
-    	}
-    	match /tasks/{taskId} {
-        allow create: if request.auth != null && request.resource.data.user_uid == request.auth.uid;
-        allow delete, update: if request.auth != null && resource.data.user_uid == request.auth.uid;
-    		allow read: if request.auth != null && resource.data.user_uid == request.auth.uid; 
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    // Existing doc belongs to the caller.
+    function isOwner() {
+      return signedIn() && resource.data.user_uid == request.auth.uid;
+    }
+    // New doc is stamped with the caller's uid.
+    function createsOwn() {
+      return signedIn() && request.resource.data.user_uid == request.auth.uid;
+    }
+    // Updates can't hand a doc over to another account. Without this, anyone can
+    // plant tasks, tracks or settings in somebody else's account.
+    function keepsOwner() {
+      return request.resource.data.user_uid == resource.data.user_uid;
+    }
+
+    match /users/{userId} {
+      allow read, delete: if isOwner();
+      allow update: if isOwner() && keepsOwner();
+    }
+
+    // Cloud Functions read settings/{uid}, so nobody may claim another user's id.
+    // Billing fields are written by Cloud Functions only.
+    match /settings/{id} {
+      function billingFields() {
+        return ['subscription', 'subscription_canceled', 'selectedPrice'];
       }
-      match /tracks/{trackId} {
-    		allow create: if request.auth != null && request.resource.data.user_uid == request.auth.uid;
-        allow delete, update: if request.auth != null && resource.data.user_uid == request.auth.uid;
-    		allow read: if request.auth != null && resource.data.user_uid == request.auth.uid;
-    	}
-      // Public standup snapshots. Owner can create/update/delete; anyone can read.
-      // Document ID is `{uid}_{yyyy-MM-dd}`.
-      match /public_standups/{standupId} {
-        allow read: if true;
-        allow create, update: if request.auth != null && request.resource.data.user_uid == request.auth.uid;
-        allow delete: if request.auth != null && resource.data.user_uid == request.auth.uid;
-      }
+      allow create: if createsOwn()
+        && id == request.auth.uid
+        && !request.resource.data.keys().hasAny(billingFields());
+      allow read, delete: if isOwner();
+      allow update: if isOwner() && keepsOwner()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(billingFields());
+    }
+
+    // Plain per-user collections: create own, read/update/delete own, owner is immutable.
+    match /standups/{standupId} {
+      allow create: if createsOwn();
+      allow read, delete: if isOwner();
+      allow update: if isOwner() && keepsOwner();
+    }
+    match /tasks/{taskId} {
+      allow create: if createsOwn();
+      allow read, delete: if isOwner();
+      allow update: if isOwner() && keepsOwner();
+    }
+    match /tracks/{trackId} {
+      allow create: if createsOwn();
+      allow read, delete: if isOwner();
+      allow update: if isOwner() && keepsOwner();
+    }
+    match /tags/{tagId} {
+      allow create: if createsOwn();
+      allow read, delete: if isOwner();
+      allow update: if isOwner() && keepsOwner();
+    }
+    match /contacts/{contactId} {
+      allow create: if createsOwn();
+      allow read, delete: if isOwner();
+      allow update: if isOwner() && keepsOwner();
+    }
+
+    // Written by Cloud Functions only. The owner can read them and flip
+    // read/snooze/dismiss state. The client also writes the doc id as `uid`.
+    match /notifications/{notificationId} {
+      allow read, delete: if isOwner();
+      allow update: if isOwner()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['read_at', 'snoozed_until', 'dismissed_at', 'uid'])
+        && request.resource.data.get('uid', notificationId) == notificationId;
+    }
+
+    // Matrix sharing: written by the shareMatrix function; each side reads its own list.
+    match /shared/{userId}/accounts/{accountId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+    }
+    match /sharing/{userId}/accounts/{accountId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+    }
+
+    // Public standup snapshots. Anyone with the link can read one, but only the
+    // owner can list them: an open list would expose every user's uid.
+    // Document ID is `{uid}_{yyyy-MM-dd}`.
+    match /public_standups/{standupId} {
+      allow get: if true;
+      allow list: if isOwner();
+      allow create: if createsOwn()
+        && standupId.matches(request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}');
+      allow update: if isOwner() && keepsOwner();
+      allow delete: if isOwner();
+    }
+
+    // Not listed (connections, applications, tempo, services, reminders, ...) =
+    // denied to clients. connections holds API and OAuth tokens: keep it server-only.
   }
 }

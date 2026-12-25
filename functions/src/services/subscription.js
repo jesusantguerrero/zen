@@ -26,7 +26,9 @@ const getPaypal = () => {
 }
 
 exports.default = functions.https.onCall(async(data, context) => {
-    const user = await getUserSettings(context.auth.uid);
+    if (!context.auth) {
+        throw new functions.https.HttpsError('unauthenticated', 'Sign in required.');
+    }
     const types = {
         transactions,
         cancel,
@@ -35,8 +37,19 @@ exports.default = functions.https.onCall(async(data, context) => {
         upgrade 
     }
     
-    response = await types[data.type](data, user, context);
-    return response;
+    const type = data && data.type;
+    if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(types, type)) {
+        throw new functions.https.HttpsError('invalid-argument', 'Unsupported operation.');
+    }
+
+    const user = await getUserSettings(context.auth.uid);
+    const subscriptionID = user && user.subscription && user.subscription.subscriptionID;
+    // The id goes into a PayPal URL path, so it must not carry `/`, `..` or `?`.
+    if (typeof subscriptionID !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(subscriptionID)) {
+        throw new functions.https.HttpsError('failed-precondition', 'No active subscription.');
+    }
+
+    return types[type](data, user, context);
 })
 
 async function cancel (_data, user, context)  {
