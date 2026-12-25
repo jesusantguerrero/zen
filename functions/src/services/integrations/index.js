@@ -1,6 +1,7 @@
 const admin = require('firebase-admin');
 const functions = require('firebase-functions');
 const axios = require('axios');
+const crypto = require('crypto');
 const jira = require('./jira');
 
 const services = {
@@ -67,9 +68,44 @@ const requireService = (name) => {
     return name;
 }
 
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Callable: single-use `state` for the provider's consent page. It lives on the
+ * server because the flow can return to a different origin than it started from.
+ */
+exports.createOauthState = functions.https.onCall(async (data, context) => {
+    const uid = requireAuth(context);
+    const service = requireService(data && data.service);
+    const state = crypto.randomBytes(32).toString('hex');
+    await admin.firestore().collection('oauth_states').doc(state).set({
+        user_uid: uid,
+        service,
+        expires_at: admin.firestore.Timestamp.fromMillis(Date.now() + OAUTH_STATE_TTL_MS),
+    });
+    return { state };
+})
+
+// Without this, a link carrying somebody else's `code` would connect their
+// account to the user who opens it.
+const consumeOauthState = async (state, uid, service) => {
+    const isWellFormed = typeof state === 'string' && /^[a-f0-9]{64}$/.test(state);
+    const isValid = isWellFormed && await admin.firestore().runTransaction(async (tx) => {
+        const ref = admin.firestore().collection('oauth_states').doc(state);
+        const saved = (await tx.get(ref)).data();
+        if (!saved || saved.user_uid !== uid || saved.service !== service) return false;
+        tx.delete(ref);
+        return saved.expires_at.toMillis() > Date.now();
+    });
+    if (!isValid) {
+        throw new functions.https.HttpsError('permission-denied', 'Invalid or expired connection request.');
+    }
+}
+
 exports.requestAccess =  functions.https.onCall(async (data, context) => {
-    requireAuth(context);
+    const uid = requireAuth(context);
     requireService(data && data.service);
+    await consumeOauthState(data.state, uid, data.service);
     const service =  await admin.firestore().collection('services').doc(data.service).get()
     .then(snap => snap.data());
     if (!service || !service.token_url) {
@@ -97,38 +133,6 @@ exports.requestAccess =  functions.https.onCall(async (data, context) => {
 exports.oauthAccess =  functions.https.onRequest(async (_request, response) => {
     return response.status(410).json({ error: 'gone' });
 })
-
-// eslint-disable-next-line no-unused-vars
-const legacyOauthAccess = async (request, response) => {
-    try {
-        const results = await admin.firestore().collection('connections').where('code', '==', request.body.code).limit(1).get()
-        let codeData = {}
-
-        results.forEach(snap => {
-            codeData = { uid: snap.id, ...snap.data()}
-        })
-
-        if (request.body.client_secret && codeData.uid && codeData.code) {
-            // Verify client secret or redirect_uri or both but electron wouldn't work
-            const token = await admin.auth().createCustomToken(codeData.user_uid);
-            await admin.firestore().collection('connections').doc(codeData.uid).set({
-                code: false,
-                refreshToken: token,
-                created_at: admin.firestore.Timestamp.now()
-            }, { merge: true });
-            return response.json({access_token: token})
-        }
-        return response.json({
-            "response_type": "ephemeral",
-            text: `This email it is not in our app`
-        });
-    } catch (e) {
-        return response.json({
-            "response_type": "ephemeral",
-            text: `This email it is not in our app`
-        });
-    }
-}
 
 exports.integrations = functions.https.onCall(async (data, context) => {
     const uid = requireAuth(context);

@@ -1,11 +1,11 @@
 <template>
   <div class="px-10 pb-20 text-left" >
     <div class="flex items-center mt-5 integrations">
-      <a :href="connectJira" class="inline-block w-48"> 
+      <a href="#" class="inline-block w-48" @click.prevent="connectJira"> 
         <img src="../../assets/jira-software-blue.svg" class="w-full h-full" />
       </a>
-      <a :href="connectJira" class="inline-block w-48 ml-5"> 
-        <button @click.prevent class="px-2 py-2 text-white bg-blue-600 rounded-md focus:outline-none hover:bg-opacity-75"> {{
+      <a href="#" class="inline-block w-48 ml-5" @click.prevent="connectJira"> 
+        <button class="px-2 py-2 text-white bg-blue-600 rounded-md focus:outline-none hover:bg-opacity-75"> {{
           state.jiraText
         }} </button>
       </a>
@@ -36,6 +36,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, reactive } from "vue"
+import { ElNotification } from "element-plus"
 import { firebaseState, functions } from "@/plugins/useFirebase"
 import IconGithubLogo from "../atoms/icons/IconGithubLogo.vue"
 import { useCollection } from "@/plugins/firebase/useCollection"
@@ -60,11 +61,15 @@ const state = reactive({
   }),
 })
 
-const connectJira = computed(() => {
-  if (state.hasJira) return '#';
-  const userBound = firebaseState.user.uid;
-  return `https://auth.atlassian.com/authorize?audience=api.atlassian.com&client_id=umMvvT2NxqxNEnjWMlQ6EnudUiK0jnym&scope=offline_access%20read%3Ajira-user%20read%3Ajira-work%20write%3Ajira-work&redirect_uri=https%3A%2F%2Fzenboards.web.app%2Foauth2%2Fconnect%2Fjira&state=${userBound}&response_type=code&prompt=consent`;
-})
+const connectJira = async () => {
+  if (state.hasJira) return;
+  try {
+    const { data } = await functions.httpsCallable('createOauthState')({ service: 'jira' });
+    location.href = `https://auth.atlassian.com/authorize?audience=api.atlassian.com&client_id=umMvvT2NxqxNEnjWMlQ6EnudUiK0jnym&scope=offline_access%20read%3Ajira-user%20read%3Ajira-work%20write%3Ajira-work&redirect_uri=https%3A%2F%2Fzenboards.web.app%2Foauth2%2Fconnect%2Fjira&state=${data.state}&response_type=code&prompt=consent`;
+  } catch (err) {
+    ElNotification({ type: 'error', title: 'Could not connect to Jira', message: err?.message });
+  }
+}
 
 const connectGithub = computed(() => {
   if (state.hasGithub) return '#';

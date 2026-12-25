@@ -6,6 +6,11 @@ const crypto = require('crypto');
 
 const MAX_LABEL_LENGTH = 60;
 const MAX_TOKENS_PER_USER = 10;
+const TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+// Tokens are 256 random bits, so a plain SHA-256 is enough to store them.
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+exports.hashToken = hashToken;
 
 /**
  * Callable: creates a new API token for the authenticated user.
@@ -40,7 +45,8 @@ exports.createApiToken = functions.https.onCall(async (data, context) => {
         user_uid: uid,
         service: 'mcp',
         label,
-        refreshToken: token,
+        token_hash: hashToken(token),
+        expires_at: admin.firestore.Timestamp.fromMillis(Date.now() + TOKEN_TTL_MS),
         created_at: admin.firestore.FieldValue.serverTimestamp(),
         last_used_at: null,
     });
@@ -77,6 +83,7 @@ exports.listApiTokens = functions.https.onCall(async (_data, context) => {
             service: d.service,
             created_at: d.created_at ? d.created_at.toMillis() : null,
             last_used_at: d.last_used_at ? d.last_used_at.toMillis() : null,
+            expires_at: d.expires_at ? d.expires_at.toMillis() : null,
         });
     });
 

@@ -3,6 +3,12 @@ const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const { Notification }  = require('../services/notifications/Notification')
 const { SharedNotification } = require('../services/notifications/sharedNotification')
+const { consumeRateLimit } = require('../utils/rateLimit')
+
+const MATRIX_VALUES = ['todo', 'schedule', 'delegate', 'delete', 'backlog'];
+// Sharing tells whether an email has an account and notifies its owner.
+const MAX_SHARES_PER_DAY = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 exports.shareMatrix = functions.https.onCall(async (data, context) => {
     const user = context.auth;
@@ -11,9 +17,11 @@ exports.shareMatrix = functions.https.onCall(async (data, context) => {
         delete: removeShare,
     }
     if (user) {
-        const method = data.method;
-        delete data.method;
-        const { data: responseData, error } = await methods[method].call(null, data, user);
+        const method = data && data.method;
+        if (typeof method !== 'string' || !Object.prototype.hasOwnProperty.call(methods, method)) {
+            throw new functions.https.HttpsError('invalid-argument', 'Unsupported operation.');
+        }
+        const { data: responseData, error } = await methods[method](data, user);
         if (error) {
             throw new functions.https.HttpsError('not-found', error.message);
         }
@@ -25,13 +33,20 @@ exports.shareMatrix = functions.https.onCall(async (data, context) => {
 })
 
 async function createShare (data, user) {
+    if (typeof data.email !== 'string' || !data.email || !Array.isArray(data.matrixes)) {
+        throw new functions.https.HttpsError('invalid-argument', 'email and matrixes are required.');
+    }
+    const matrixes = data.matrixes.filter((matrix) => MATRIX_VALUES.includes(matrix));
+    if (!await consumeRateLimit(`share_${user.uid}`, MAX_SHARES_PER_DAY, DAY_MS)) {
+        throw new functions.https.HttpsError('resource-exhausted', 'Daily sharing limit reached. Try again tomorrow.');
+    }
     const shareReceiver = await admin.auth().getUserByEmail(data.email).then(record => record).catch(() => null);
     const userData = await admin.auth().getUser(user.uid).then(record => record).catch(() => null);
     let responseData = ""
     let error = null;
     if (shareReceiver) {
         await admin.firestore().collection('shared').doc(shareReceiver.uid).collection('accounts').doc(user.uid).set({
-            matrix: data.matrixes,
+            matrix: matrixes,
             name: userData.displayName,
             photoUrl: userData.photoURL,
             email: userData.email
@@ -41,7 +56,7 @@ async function createShare (data, user) {
         });;
 
         await admin.firestore().collection('sharing').doc(user.uid).collection('accounts').doc(shareReceiver.uid).set({
-            matrix: data.matrixes,
+            matrix: matrixes,
             photoUrl: shareReceiver.photoURL,
             receiver_name: shareReceiver.displayName,
             receiver_email: data.email
@@ -80,7 +95,7 @@ async function removeShare (data, user) {
     let responseData = ""
     let error = null;
     
-    if (data.receiverUid) {
+    if (typeof data.receiverUid === 'string' && data.receiverUid && !data.receiverUid.includes('/')) {
         await admin.firestore().collection('shared').doc(data.receiverUid).collection('accounts').doc(user.uid).delete()
         .catch((error) => {
             functions.logger.error(error)

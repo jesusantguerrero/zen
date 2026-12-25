@@ -18,13 +18,13 @@ exports.calcTaskTime = functions.firestore.document('tracks/{trackId}').onUpdate
 // notifications related functions
 exports.dailyNotifications = notificationService.dailyNotifications
 exports.taskReminder = notificationService.taskReminderNotifications
-exports.sendPush = notificationService.sendPushNotifications
 
 // Matrix related functions
 exports.shareMatrix = matrixService.shareMatrix;
 
 // integrations related functions
 exports.oauthAccess = integrationService.oauthAccess
+exports.createOauthState = integrationService.createOauthState
 exports.requestAccess = integrationService.requestAccess
 exports.getServiceResources = integrationService.integrations;
 
@@ -37,6 +37,9 @@ const apiTokensService = require('./src/services/apiTokens');
 exports.createApiToken = apiTokensService.createApiToken;
 exports.listApiTokens = apiTokensService.listApiTokens;
 exports.revokeApiToken = apiTokensService.revokeApiToken;
+
+// Account deletion (self-service)
+exports.deleteAccount = require('./src/services/account').deleteAccount;
 
 // Email digest (scheduled daily, opt-in per user)
 const emailDigestService = require('./src/services/emailDigest');
